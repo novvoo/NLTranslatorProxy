@@ -76,9 +76,46 @@ actor NLTranslator {
     }
     
     private func performTranslation(text: String, from source: NLLanguage, to target: NLLanguage) async throws -> String {
-        // Translation 框架在 macOS 15 中不可用（需要 macOS 26）
-        // 使用快捷指令作为替代方案
-        return try await translateWithShortcuts(text: text, from: source, to: target)
+        // macOS 26+ 支持 Translation 框架
+        if #available(macOS 26.0, *) {
+            return try await translateWithTranslationFramework(text: text, from: source, to: target)
+        } else {
+            // 降级到快捷指令
+            return try await translateWithShortcuts(text: text, from: source, to: target)
+        }
+    }
+    
+    @available(macOS 26.0, *)
+    private func translateWithTranslationFramework(text: String, from source: NLLanguage, to target: NLLanguage) async throws -> String {
+        print("🔄 使用 Translation 框架翻译...")
+        print("   源语言: \(source.rawValue)")
+        print("   目标语言: \(target.rawValue)")
+        print("   文本: \(text.prefix(50))...")
+        
+        let sourceLocale = Locale(identifier: source.rawValue)
+        let targetLocale = Locale(identifier: target.rawValue)
+        
+        let session = TranslationSession(installedSource: sourceLocale.language, target: targetLocale.language)
+        
+        do {
+            // macOS 26 的 translate 方法返回 Response 对象
+            let response = try await session.translate(text)
+            let translatedText = response.targetText
+            
+            print("✅ 翻译成功: \(translatedText.prefix(50))...")
+            return translatedText
+        } catch let error as TranslationError {
+            if error.cause == .notInstalled {
+                print("⚠️  语言包未安装: \(source.rawValue) -> \(target.rawValue)")
+                print("   请在系统设置中下载翻译语言包")
+                throw TranslationError.languagePackNotInstalled(source: source.rawValue, target: target.rawValue)
+            }
+            print("❌ Translation 框架失败: \(error)")
+            throw TranslationError.translationNotAvailable
+        } catch {
+            print("❌ Translation 框架失败: \(error)")
+            throw TranslationError.translationNotAvailable
+        }
     }
     
     private func translateWithShortcuts(text: String, from source: NLLanguage, to target: NLLanguage) async throws -> String {
@@ -256,6 +293,7 @@ enum TranslationError: LocalizedError {
     case translationNotAvailable
     case platformNotSupported
     case emptyText
+    case languagePackNotInstalled(source: String, target: String)
     
     var errorDescription: String? {
         switch self {
@@ -264,11 +302,13 @@ enum TranslationError: LocalizedError {
         case .unsupportedLanguagePair(let source, let target):
             return "不支持的语言对: \(source) -> \(target)"
         case .translationNotAvailable:
-            return "翻译功能不可用 (需要 macOS 14+)"
+            return "翻译功能不可用 (需要 macOS 26+)"
         case .platformNotSupported:
             return "当前平台不支持翻译功能"
         case .emptyText:
             return "文本为空"
+        case .languagePackNotInstalled(let source, let target):
+            return "语言包未安装: \(source) -> \(target)。请在系统设置 → 通用 → 语言与地区中下载翻译语言包"
         }
     }
 }
