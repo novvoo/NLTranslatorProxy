@@ -1,32 +1,37 @@
 # NLTranslator Proxy
 
-macOS 翻译代理服务，使用 macOS 原生的 NaturalLanguage 和 Translation 框架提供 HTTP API。
+macOS 翻译代理服务，使用 macOS 快捷指令调用系统翻译功能，提供 HTTP API。
 
 ## 功能特性
 
-- 🍎 使用 macOS 原生翻译框架
+- 🍎 使用 macOS 原生系统翻译
 - 🚀 简单的 HTTP API
 - 🔒 本地运行，数据不离开设备
-- 📦 无需外部依赖
+- 📦 无需外部依赖或 API 密钥
 
 ## 系统要求
 
-- macOS 13.0+ (推荐 macOS 14.0+ 以获得完整翻译功能)
+- macOS 15.0+
 - Swift 5.9+
+- 需要创建翻译快捷指令（见下方设置说明）
 
-## 安装
+## 设置步骤
+
+### 1. 创建翻译快捷指令
+
+1. 打开"快捷指令"应用
+2. 点击右上角的 "+" 创建新快捷指令
+3. 添加以下操作：
+   - 搜索并添加"翻译文本"操作
+   - 设置为"自动检测"源语言
+   - 设置目标语言为"中文（简体）"或你需要的语言
+4. 将快捷指令命名为"翻译文本"
+5. 保存
+
+### 2. 编译并运行
 
 ```bash
-cd NLTranslatorProxy
-swift build -c release
-```
-
-## 运行
-
-```bash
-swift run
-# 或者运行编译后的可执行文件
-.build/release/NLTranslatorProxy
+./start.sh
 ```
 
 服务器将在 `http://localhost:8765` 启动

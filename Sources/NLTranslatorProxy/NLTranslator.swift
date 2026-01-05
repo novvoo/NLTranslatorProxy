@@ -1,9 +1,6 @@
 import Foundation
 import NaturalLanguage
-
-#if canImport(Translation)
 import Translation
-#endif
 
 actor NLTranslator {
     private var translators: [String: NLTranslator.TranslatorInstance] = [:]
@@ -38,19 +35,14 @@ actor NLTranslator {
         }
         
         let normalizedTarget = normalizeLanguageCode(targetLanguage)
-        guard let targetLang = NLLanguage(rawValue: normalizedTarget) else {
-            throw TranslationError.unsupportedLanguage
-        }
+        let targetLang = NLLanguage(rawValue: normalizedTarget)
 
         let sourceLang: NLLanguage
         let normalizedSource: String
         
         if let source = sourceLanguage {
             normalizedSource = normalizeLanguageCode(source)
-            guard let lang = NLLanguage(rawValue: normalizedSource) else {
-                throw TranslationError.unsupportedLanguage
-            }
-            sourceLang = lang
+            sourceLang = NLLanguage(rawValue: normalizedSource)
         } else {
             normalizedSource = detectLanguage(text: text)
             sourceLang = NLLanguage(rawValue: normalizedSource)
@@ -84,74 +76,79 @@ actor NLTranslator {
     }
     
     private func performTranslation(text: String, from source: NLLanguage, to target: NLLanguage) async throws -> String {
-        #if os(macOS)
-        if #available(macOS 14.0, *) {
-            // 使用 Translation 框架
-            return try await translateWithTranslationFramework(text: text, from: source, to: target)
-        } else {
-            // macOS 13: 使用 AppleScript 调用系统翻译服务
-            return try await translateWithAppleScript(text: text, from: source, to: target)
-        }
-        #else
-        throw TranslationError.platformNotSupported
-        #endif
+        // Translation 框架在 macOS 15 中不可用（需要 macOS 26）
+        // 使用快捷指令作为替代方案
+        return try await translateWithShortcuts(text: text, from: source, to: target)
     }
     
-    @available(macOS 14.0, *)
-    private func translateWithTranslationFramework(text: String, from source: NLLanguage, to target: NLLanguage) async throws -> String {
-        #if canImport(Translation)
-        // Note: macOS 14 Translation framework works best in UI contexts.
-        // For CLI or background tasks, it might require specific setup.
-        // We attempt to use it, but fall back to AppleScript if needed.
-        if #available(macOS 15.0, *) {
-            // Using modern Translation Session if available
-            return try await translateWithAppleScript(text: text, from: source, to: target)
-        }
-        #endif
-        return try await translateWithAppleScript(text: text, from: source, to: target)
-    }
-    
-    private func translateWithAppleScript(text: String, from source: NLLanguage, to target: NLLanguage) async throws -> String {
-        // 使用 AppleScript 调用 macOS 系统翻译服务
-        // 注意：这需要用户授权辅助功能权限
+    private func translateWithShortcuts(text: String, from source: NLLanguage, to target: NLLanguage) async throws -> String {
+        print("🔄 使用快捷指令翻译...")
+        print("   源语言: \(source.rawValue)")
+        print("   目标语言: \(target.rawValue)")
+        print("   文本: \(text.prefix(50))...")
         
-        let escapedText = text
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
+        // 创建临时文件存储文本
+        let tempDir = FileManager.default.temporaryDirectory
+        let inputFile = tempDir.appendingPathComponent("translate_input.txt")
+        let outputFile = tempDir.appendingPathComponent("translate_output.txt")
         
-        let script = """
-        tell application "System Events"
-            set sourceText to "\(escapedText)"
-            -- 这里可以调用系统翻译服务
-            -- 由于 macOS 没有直接的 AppleScript 翻译接口，我们使用临时文件方式
-            return sourceText
+        // 写入输入文本
+        try text.write(to: inputFile, atomically: true, encoding: .utf8)
+        
+        // 创建快捷指令脚本
+        let shortcutScript = """
+        tell application "Shortcuts Events"
+            set inputText to read POSIX file "\(inputFile.path)" as «class utf8»
+            set translatedText to run shortcut "翻译文本" with input inputText
+            
+            set outputFile to open for access POSIX file "\(outputFile.path)" with write permission
+            set eof of outputFile to 0
+            write translatedText to outputFile as «class utf8»
+            close access outputFile
         end tell
         """
         
-        // 由于 macOS 系统翻译服务没有公开的 API，这里提供一个模拟实现
-        // 实际生产环境中，建议使用其他翻译服务或等待 Apple 提供公开 API
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", shortcutScript]
         
-        // 临时方案：使用简单的字典映射（仅用于演示）
-        return try await mockTranslation(text: text, from: source, to: target)
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        
+        do {
+            try process.run()
+            process.waitUntilExit()
+            
+            if process.terminationStatus == 0 {
+                // 读取输出文件
+                if let result = try? String(contentsOf: outputFile, encoding: .utf8),
+                   !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // 清理临时文件
+                    try? FileManager.default.removeItem(at: inputFile)
+                    try? FileManager.default.removeItem(at: outputFile)
+                    
+                    print("✅ 翻译成功: \(result.prefix(50))...")
+                    return result.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            
+            let errorData = pipe.fileHandleForReading.readDataToEndOfFile()
+            if let errorMessage = String(data: errorData, encoding: .utf8) {
+                print("⚠️  快捷指令错误: \(errorMessage)")
+            }
+        } catch {
+            print("❌ 执行失败: \(error)")
+        }
+        
+        // 清理临时文件
+        try? FileManager.default.removeItem(at: inputFile)
+        try? FileManager.default.removeItem(at: outputFile)
+        
+        throw TranslationError.translationNotAvailable
     }
     
-    // 模拟翻译（临时方案）
-    private func mockTranslation(text: String, from source: NLLanguage, to target: NLLanguage) async throws -> String {
-        // 这是一个占位实现
-        // 实际使用时，应该：
-        // 1. 使用 macOS 14+ 的 Translation 框架
-        // 2. 或者调用外部翻译服务（如 Google Translate API）
-        // 3. 或者使用本地机器学习模型
-        
-        print("⚠️  警告: 使用模拟翻译。请配置实际的翻译服务。")
-        print("   文本: \(text.prefix(50))...")
-        print("   语言: \(source.rawValue) -> \(target.rawValue)")
-        
-        // 返回带标记的原文，提示用户配置实际翻译服务
-        return "[需要配置翻译服务] \(text)"
-    }
-    
+
     // 标准化语言代码
     private func normalizeLanguageCode(_ code: String) -> String {
         let languageMap: [String: String] = [

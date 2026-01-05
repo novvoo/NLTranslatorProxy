@@ -31,12 +31,11 @@ struct HTTPResponse {
     }
 }
 
-actor HTTPServer {
+class HTTPServer {
     private let port: Int
     private let handler: (HTTPRequest) async -> HTTPResponse
-    private var listener: CFSocket?
     
-    init(port: Int, handler: @escaping (HTTPRequest) async -> HTTPResponse) throws {
+    init(port: Int, handler: @escaping (HTTPRequest) async -> HTTPResponse) {
         self.port = port
         self.handler = handler
     }
@@ -72,6 +71,7 @@ actor HTTPServer {
         }
         
         print("✅ 服务器监听端口 \(port)")
+        print("🔗 测试命令: curl http://localhost:\(port)/health")
         
         while true {
             var clientAddress = sockaddr_in()
@@ -88,7 +88,7 @@ actor HTTPServer {
             }
             
             Task {
-                await handleClient(socket: clientSocket)
+                await self.handleClient(socket: clientSocket)
             }
         }
     }
@@ -100,25 +100,49 @@ actor HTTPServer {
         var buffer = [UInt8](repeating: 0, count: 8192)
         let bytesRead = recv(socket, &buffer, buffer.count, 0)
         
-        guard bytesRead > 0 else { return }
+        guard bytesRead > 0 else {
+            print("⚠️  没有读取到数据")
+            return
+        }
         
         let requestData = Data(buffer[..<bytesRead])
-        guard let requestString = String(data: requestData, encoding: .utf8) else { return }
+        guard let requestString = String(data: requestData, encoding: .utf8) else {
+            print("⚠️  无法解析请求为 UTF-8")
+            return
+        }
+        
+        print("📥 收到请求:\n\(requestString.prefix(200))...")
         
         // 解析请求
         guard let request = parseRequest(requestString) else {
+            print("⚠️  请求解析失败")
             let response = HTTPResponse(statusCode: 400, body: ["error": "Bad Request"])
             sendResponse(response, to: socket)
             return
         }
         
+        print("✅ 请求解析成功: \(request.method) \(request.path)")
+        if let body = request.body, let bodyStr = String(data: body, encoding: .utf8) {
+            print("📦 请求体: \(bodyStr)")
+        }
+        
         // 处理请求
         let response = await handler(request)
+        print("📤 发送响应: \(response.statusCode)")
         sendResponse(response, to: socket)
     }
     
     private func parseRequest(_ requestString: String) -> HTTPRequest? {
-        let lines = requestString.components(separatedBy: "\r\n")
+        // 分割请求头和请求体
+        guard let headerBodySeparator = requestString.range(of: "\r\n\r\n") else {
+            print("⚠️  未找到请求头和请求体分隔符")
+            return nil
+        }
+        
+        let headerPart = String(requestString[..<headerBodySeparator.lowerBound])
+        let bodyPart = String(requestString[headerBodySeparator.upperBound...])
+        
+        let lines = headerPart.components(separatedBy: "\r\n")
         guard let requestLine = lines.first else { return nil }
         
         let components = requestLine.components(separatedBy: " ")
@@ -128,26 +152,16 @@ actor HTTPServer {
         let path = components[1]
         
         var headers: [String: String] = [:]
-        var bodyStartIndex = 0
         
-        for (index, line) in lines.enumerated() {
-            if line.isEmpty {
-                bodyStartIndex = index + 1
-                break
-            }
-            
-            if index > 0, let colonIndex = line.firstIndex(of: ":") {
+        for line in lines.dropFirst() {
+            if let colonIndex = line.firstIndex(of: ":") {
                 let key = String(line[..<colonIndex]).trimmingCharacters(in: .whitespaces)
                 let value = String(line[line.index(after: colonIndex)...]).trimmingCharacters(in: .whitespaces)
                 headers[key] = value
             }
         }
         
-        var body: Data?
-        if bodyStartIndex < lines.count {
-            let bodyString = lines[bodyStartIndex...].joined(separator: "\r\n")
-            body = bodyString.data(using: .utf8)
-        }
+        let body = bodyPart.isEmpty ? nil : bodyPart.data(using: .utf8)
         
         return HTTPRequest(method: method, path: path, headers: headers, body: body)
     }
@@ -190,3 +204,4 @@ enum ServerError: Error {
     case bindFailed
     case listenFailed
 }
+

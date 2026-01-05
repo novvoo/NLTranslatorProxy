@@ -5,7 +5,7 @@ import NaturalLanguage
 import FoundationNetworking
 #endif
 
-actor TranslationServer {
+class TranslationServer {
     private let port: Int
     private let translator: NLTranslator
     
@@ -22,7 +22,7 @@ actor TranslationServer {
         print("   GET  /models    - 列出可用模型")
         
         do {
-            let server = try await HTTPServer(port: port, handler: handleRequest)
+            let server = HTTPServer(port: port, handler: handleRequest)
             try await server.run()
         } catch {
             print("❌ 服务器启动失败: \(error)")
@@ -72,7 +72,7 @@ actor TranslationServer {
                 statusCode: 200,
                 body: [
                     "translatedText": result,
-                    "sourceLanguage": sourceLanguage,
+                    "sourceLanguage": sourceLanguage as Any,
                     "targetLanguage": targetLanguage
                 ]
             )
